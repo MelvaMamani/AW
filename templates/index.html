@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Análisis de CV - Recomendador de Trabajos</title>
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css"/>
+    <style>
+        .drop-zone {
+            border: 2px dashed #4a90e2;
+            transition: all 0.3s ease;
+        }
+        .drop-zone.drag-over {
+            background-color: #ebf5ff;
+            transform: scale(1.02);
+        }
+        .progress-bar {
+            transition: width 0.3s ease;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <div class="container mx-auto px-4 py-12">
+        <header class="text-center mb-12">
+            <h1 class="text-4xl font-bold text-blue-600 mb-4">Análisis de CV</h1>
+            <p class="text-xl text-gray-600">Sube tu CV y descubre los trabajos que mejor se adaptan a tu perfil</p>
+        </header>
+
+        <div class="max-w-3xl mx-auto bg-white rounded-xl shadow-md overflow-hidden p-8 mb-12">
+            <div id="drop-zone" class="drop-zone rounded-lg p-12 text-center cursor-pointer hover:bg-blue-50 transition-colors duration-200">
+                <div class="flex flex-col items-center justify-center space-y-4">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                    </svg>
+                    <h2 class="text-2xl font-semibold text-gray-800">Sube tu CV en PDF</h2>
+                    <p class="text-gray-500">Arrástralo aquí o</p>
+                    <button id="upload-btn" class="mt-4 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors duration-200">
+                        Seleccionar archivo PDF
+                    </button>
+                    <p class="mt-2 text-sm text-gray-400">Solo se aceptan archivos PDF</p>
+                </div>
+                <input type="file" id="file-input" class="hidden" accept=".pdf">
+            </div>
+
+            <div id="upload-progress" class="mt-6 hidden">
+                <div class="flex justify-between mb-1">
+                    <span class="text-sm font-medium text-gray-700">Procesando CV...</span>
+                    <span id="progress-percentage" class="text-sm font-medium text-blue-600">0%</span>
+                </div>
+                <div class="w-full bg-gray-200 rounded-full h-2.5">
+                    <div id="progress-bar" class="bg-blue-600 h-2.5 rounded-full progress-bar" style="width: 0%"></div>
+                </div>
+            </div>
+        </div>
+
+        <div id="results" class="max-w-5xl mx-auto hidden">
+            <h2 class="text-2xl font-bold text-gray-800 mb-6">Trabajos recomendados</h2>
+            <div id="jobs-container" class="grid md:grid-cols-2 gap-6">
+                <!-- Los trabajos se insertarán aquí dinámicamente -->
+            </div>
+        </div>
+
+        <div id="error-message" class="fixed bottom-4 right-4 bg-red-500 text-white px-6 py-3 rounded-lg shadow-lg hidden">
+            <p id="error-text"></p>
+        </div>
+    </div>
+
+    <script>
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const uploadProgress = document.getElementById('upload-progress');
+        const progressBar = document.getElementById('progress-bar');
+        const progressPercentage = document.getElementById('progress-percentage');
+        const resultsSection = document.getElementById('results');
+        const jobsContainer = document.getElementById('jobs-container');
+        const errorMessage = document.getElementById('error-message');
+        const errorText = document.getElementById('error-text');
+
+        // Manejar arrastrar y soltar
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, preventDefaults, false);
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, highlight, false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, unhighlight, false);
+        });
+
+        function highlight() {
+            dropZone.classList.add('bg-blue-50', 'border-blue-500');
+        }
+
+        function unhighlight() {
+            dropZone.classList.remove('bg-blue-50', 'border-blue-500');
+        }
+
+        // Manejar archivos soltados
+        dropZone.addEventListener('drop', handleDrop, false);
+        // Manejar clic en el botón de subida
+        const uploadBtn = document.getElementById('upload-btn');
+        uploadBtn.addEventListener('click', (e) => {
+            e.stopPropagation(); // Prevenir que el evento se propague al contenedor
+            fileInput.click();
+        });
+
+        fileInput.addEventListener('change', handleFiles);
+
+        function handleDrop(e) {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            handleFiles({ target: { files } });
+        }
+
+        async function handleFiles(e) {
+            const files = e.target.files;
+            if (files.length === 0) return;
+
+            const file = files[0];
+            const validTypes = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'text/plain'];
+            const maxSize = 5 * 1024 * 1024; // 5MB
+
+            if (!validTypes.includes(file.type) && !file.name.match(/\.(pdf|docx?|txt)$/i)) {
+                showError('Formato de archivo no soportado. Por favor, sube un archivo PDF, DOCX o TXT.');
+                return;
+            }
+
+            if (file.size > maxSize) {
+                showError('El archivo es demasiado grande. El tamaño máximo permitido es 5MB.');
+                return;
+            }
+
+            // Mostrar progreso
+            uploadProgress.classList.remove('hidden');
+            simulateProgress();
+
+            // Crear FormData para enviar el archivo
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+                
+                if (response.ok) {
+                    showResults(data.resultados);
+                } else {
+                    throw new Error(data.error || 'Error al procesar el archivo');
+                }
+            } catch (error) {
+                showError(error.message || 'Error al subir el archivo. Por favor, inténtalo de nuevo.');
+            } finally {
+                // Restablecer la interfaz
+                progressBar.style.width = '100%';
+                progressPercentage.textContent = '100%';
+                setTimeout(() => {
+                    uploadProgress.classList.add('hidden');
+                    progressBar.style.width = '0%';
+                    progressPercentage.textContent = '0%';
+                }, 1000);
+            }
+        }
+
+        function simulateProgress() {
+            let progress = 0;
+            const interval = setInterval(() => {
+                if (progress >= 90) {
+                    clearInterval(interval);
+                    return;
+                }
+                progress += Math.random() * 10;
+                progress = Math.min(90, progress);
+                updateProgress(progress);
+            }, 200);
+        }
+
+        function updateProgress(percent) {
+            progressBar.style.width = `${percent}%`;
+            progressPercentage.textContent = `${Math.round(percent)}%`;
+        }
+
+        function showResults(jobs) {
+            jobsContainer.innerHTML = '';
+            
+            if (jobs.length === 0) {
+                jobsContainer.innerHTML = `
+                    <div class="col-span-2 text-center py-8">
+                        <p class="text-gray-500">No se encontraron trabajos que coincidan con tu perfil.</p>
+                    </div>
+                `;
+            } else {
+                jobs.forEach(job => {
+                    const jobElement = document.createElement('div');
+                    jobElement.className = 'bg-white rounded-lg shadow-md overflow-hidden hover:shadow-lg transition-shadow duration-300';
+                    jobElement.innerHTML = `
+                        <div class="p-6">
+                            <div class="flex justify-between items-start mb-2">
+                                <h3 class="text-xl font-bold text-gray-800">${job.titulo}</h3>
+                                <span class="px-3 py-1 bg-blue-100 text-blue-800 text-sm font-semibold rounded-full">
+                                    ${job.similitud}% de coincidencia
+                                </span>
+                            </div>
+                            <p class="text-gray-600 mb-4">${job.empresa}</p>
+                            <div class="mt-4">
+                                <div class="w-full bg-gray-200 rounded-full h-2.5">
+                                    <div class="bg-blue-600 h-2.5 rounded-full" style="width: ${job.similitud}%"></div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    jobsContainer.appendChild(jobElement);
+                });
+            }
+            
+            resultsSection.classList.remove('hidden');
+            resultsSection.scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function showError(message) {
+            errorText.textContent = message;
+            errorMessage.classList.remove('hidden');
+            setTimeout(() => {
+                errorMessage.classList.add('opacity-0');
+                setTimeout(() => {
+                    errorMessage.classList.add('hidden');
+                    errorMessage.classList.remove('opacity-0');
+                }, 300);
+            }, 5000);
+        }
+    </script>
+</body>
+</html>
